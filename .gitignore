@@ -1,0 +1,19 @@
+# firmware
+firmware/build/
+*.o
+*.d
+*.elf
+*.hex
+*.bin
+*.map
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.csv
+
+# editor
+.idea/
+.vscode/
