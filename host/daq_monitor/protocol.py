@@ -167,6 +167,7 @@ class FrameParser:
         self.resync_bytes = 0
 
     def feed(self, data: bytes) -> list[Frame]:
+        """喂入任意长度字节。串口一次读到的不一定刚好是一整帧。"""
         self._buf.extend(data)
         frames: list[Frame] = []
         while True:

@@ -7,7 +7,7 @@
 - **下位机** `firmware/`：在国信长天 CT117E-M4（STM32G431RBT6）上周期采集两路电位器电压、两路 555 频率，读取按键，驱动 LED 和 LCD，并通过串口把数据发给电脑。
 - **上位机** `host/`：用 Python 显示实时曲线、下发命令、记录 CSV。没有开发板时可以打开**模拟器模式**演示。
 
-建议先看第 8 节“代码怎么读”，再按 [docs/learning_guide.md](docs/learning_guide.md) 逐模块学习。协议细节见 [docs/protocol.md](docs/protocol.md)。简历写法见 [docs/resume.md](docs/resume.md)。
+建议先看第 8 节“代码怎么读”，再按 [docs/learning_guide.md](docs/learning_guide.md) 逐模块学习。协议细节见 [docs/protocol.md](docs/protocol.md)。简历写法见 [docs/resume.md](docs/resume.md)。真机验收按 [docs/board_checklist.md](docs/board_checklist.md)，面试问答见 [docs/interview_qa.md](docs/interview_qa.md)。
 
 ---
 
@@ -19,6 +19,7 @@
 4. 在 LCD 上显示当前电压、频率、周期和报警状态。
 5. 通过 USART1 把采样结果打成带校验的数据帧发给电脑。
 6. 电脑可以设置 LED、采样周期、报警阈值，并把数据存成 CSV。
+7. 上位机还能暂停曲线、查看窗口统计、记录报警开始/解除、回放 CSV，以及把曲线导出成 PNG。
 
 按键本地功能：
 
@@ -161,6 +162,8 @@ python run.py --simulator
 
 CSV 记录：点“开始记录”，选保存路径。
 
+曲线上方可以暂停/继续曲线、导出 PNG、重置统计。暂停时串口不断开，当前值仍会更新。右侧可以看当前窗口的最小/最大/平均，报警开始或解除时会留下带时间的记录。没有开发板时，也可以打开以前保存的 CSV 回放。
+
 ---
 
 ## 5. 协议摘要
@@ -198,6 +201,14 @@ AA 55 | LEN | TYPE | PAYLOAD | CHK
 
 ![原始报文与校验计数](docs/screenshots/host_simulator_raw_and_checksum.png)
 
+![暂停曲线并查看统计](docs/screenshots/host_simulator_pause_stats.png)
+
+![报警事件记录](docs/screenshots/host_simulator_alarm_log.png)
+
+![CSV 回放](docs/screenshots/host_simulator_csv_replay.png)
+
+![导出的曲线 PNG](docs/screenshots/host_plots_export.png)
+
 ---
 
 ## 7. 测试
@@ -207,7 +218,7 @@ cd host
 pytest
 ```
 
-测试覆盖：校验计算、组帧/拆帧、采样载荷往返、粘包/噪声、错误校验计数、模拟器命令应答。
+测试覆盖：校验计算、组帧/拆帧、采样载荷往返、粘包/噪声、错误校验计数、模拟器命令应答、窗口统计、报警日志、CSV 回放解析。
 
 ---
 
@@ -240,7 +251,8 @@ pytest
 | --- | --- |
 | `host/daq_monitor/protocol.py` | 与 C 语言同一套协议，便于对照 |
 | `host/daq_monitor/simulator.py` | 没有板子时，用假设备产生同样格式的帧 |
-| `host/daq_monitor/main_window.py` | 界面、曲线、CSV、命令按钮 |
+| `host/daq_monitor/main_window.py` | 界面、曲线、暂停、统计、报警日志、CSV 回放、命令按钮 |
+| `host/daq_monitor/analysis.py` | 统计、报警事件和 CSV 解析，不依赖界面，方便单测 |
 | `host/tests/test_protocol.py` | 先保证协议正确，再谈界面 |
 
 ---
@@ -252,6 +264,8 @@ firmware/          STM32 HAL 固件、Makefile、Keil 工程
 host/              Python 上位机与 pytest
 docs/protocol.md        串口协议
 docs/learning_guide.md  初学者学习指南（含自测题）
+docs/board_checklist.md 真机测试清单
+docs/interview_qa.md    面试问答
 docs/resume.md          简历项目描述
 docs/screenshots/       上位机模拟器截图
 host/run_simulator.bat  Windows 下双击启动模拟器

@@ -45,6 +45,7 @@ class FakeDevice:
             self._handle(frame.typ, frame.payload)
 
     def read(self, _n: int = 4096) -> bytes:
+        """界面定时来取数据。到了采样周期就生成一帧 SAMPLE。"""
         self._maybe_sample()
         if not self._tx:
             return b""

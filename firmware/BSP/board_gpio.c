@@ -59,10 +59,12 @@ void LED_Write(uint8_t mask_on)
     /* LED 低电平点亮：亮的位写 0，灭的位写 1，放到 PC8-PC15 */
     high = (uint16_t)((~mask_on) & 0xFFu) << 8;
 
-    HAL_GPIO_WritePin(LED_LATCH_PORT, LED_LATCH_PIN, GPIO_PIN_SET); /* 透明 */
+    /* PD2 拉高时锁存器透明，写入 PC8-PC15；再拉低，LED 状态被锁住。
+     * 只改高 8 位，避免把 LCD 正在使用的低 8 位数据清掉。 */
+    HAL_GPIO_WritePin(LED_LATCH_PORT, LED_LATCH_PIN, GPIO_PIN_SET);
     odr = (uint16_t)(GPIOC->ODR & 0x00FFu);
     GPIOC->ODR = (uint16_t)(odr | high);
-    HAL_GPIO_WritePin(LED_LATCH_PORT, LED_LATCH_PIN, GPIO_PIN_RESET); /* 锁存 */
+    HAL_GPIO_WritePin(LED_LATCH_PORT, LED_LATCH_PIN, GPIO_PIN_RESET);
 }
 
 uint8_t LED_Read(void)

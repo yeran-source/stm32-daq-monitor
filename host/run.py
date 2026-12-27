@@ -37,7 +37,6 @@ def capture_screenshots(out_dir: Path, simulator: bool, delay_ms: int) -> None:
     from PySide6.QtWidgets import QApplication
     import pyqtgraph as pg
     from daq_monitor.main_window import MainWindow
-    from daq_monitor.protocol import pack_set_alarm, pack_set_led, pack_set_period, AlarmConfig
 
     out_dir.mkdir(parents=True, exist_ok=True)
     pg.setConfigOptions(antialias=True)
@@ -47,13 +46,14 @@ def capture_screenshots(out_dir: Path, simulator: bool, delay_ms: int) -> None:
     win = MainWindow(start_simulator=simulator)
     win.show()
 
+    csv_path = out_dir / "_replay_demo.csv"
+
     def shot(name: str) -> None:
         pix = win.grab()
         pix.save(str(out_dir / name))
 
     def step1() -> None:
         shot("host_simulator_live.png")
-        # 点亮几颗 LED、改周期、把阈值调低以触发报警显示
         win.led_checks[0].setChecked(True)
         win.led_checks[1].setChecked(True)
         win.cmd_set_led()
@@ -68,15 +68,47 @@ def capture_screenshots(out_dir: Path, simulator: bool, delay_ms: int) -> None:
 
     def step2() -> None:
         shot("host_simulator_alarm_commands.png")
+        shot("host_simulator_alarm_log.png")
         win.inject_bad()
         QTimer.singleShot(800, step3)
 
     def step3() -> None:
         shot("host_simulator_raw_and_checksum.png")
+        win.toggle_plot_pause()
+        QTimer.singleShot(400, step4)
+
+    def step4() -> None:
+        shot("host_simulator_pause_stats.png")
+        win.toggle_plot_pause()
+        # 用当前窗口数据写一份 CSV，再回放，证明回放不依赖开发板。
+        _write_demo_csv(csv_path, win)
+        win.disconnect_device()
+        win.load_replay_file(str(csv_path))
+        win.speed_combo.setCurrentIndex(3)  # 4x，截图时能看到回放进度
+        win.toggle_replay()
+        QTimer.singleShot(1200, step5)
+
+    def step5() -> None:
+        shot("host_simulator_csv_replay.png")
+        win.plots.grab().save(str(out_dir / "host_plots_export.png"))
+        if csv_path.exists():
+            csv_path.unlink()
         app.quit()
 
     QTimer.singleShot(delay_ms, step1)
     app.exec()
+
+
+def _write_demo_csv(path: Path, win) -> None:
+    import csv
+    rows = list(zip(win.v37_hist, win.v38_hist, win.f39_hist, win.f40_hist))
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(
+            ["time", "tick_ms", "mv_r37", "mv_r38", "freq_r39", "freq_r40", "keys", "leds", "alarm", "period_ms"]
+        )
+        for i, (v37, v38, f39, f40) in enumerate(rows):
+            writer.writerow(["demo", i * 100, int(v37), int(v38), int(f39), int(f40), 0, 0, 0, 100])
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import csv
 import time
 from collections import deque
 from datetime import datetime
+from pathlib import Path
 import pyqtgraph as pg
 import serial
 from serial.tools import list_ports
@@ -31,6 +32,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .analysis import (
+    AlarmEventLog,
+    ReplayRow,
+    load_csv_rows,
+    replay_interval_ms,
+    window_stats,
+)
 from .protocol import (
     TYPE_ACK,
     TYPE_PONG,
@@ -57,7 +65,7 @@ class MainWindow(QMainWindow):
     def __init__(self, start_simulator: bool = False) -> None:
         super().__init__()
         self.setWindowTitle("STM32G431 数据采集与上位机监控")
-        self.resize(1280, 820)
+        self.resize(1440, 920)
 
         self.ser: serial.Serial | None = None
         self.fake: FakeDevice | None = None
@@ -72,11 +80,18 @@ class MainWindow(QMainWindow):
         self.t0 = time.monotonic()
         self.last_sample: Sample | None = None
         self._led_edit_hold = False
+        self._plots_paused = False
+        self._replaying = False
+        self._replay_rows: list[ReplayRow] = []
+        self._replay_index = 0
+        self.alarm_log = AlarmEventLog()
 
         self._build_ui()
         self.poll = QTimer(self)
         self.poll.timeout.connect(self._poll_rx)
         self.poll.start(30)
+        self.replay_timer = QTimer(self)
+        self.replay_timer.timeout.connect(self._replay_step)
 
         self.refresh_ports()
         if start_simulator:
@@ -135,7 +150,23 @@ class MainWindow(QMainWindow):
         w = QWidget()
         v = QVBoxLayout(w)
 
-        plots = QSplitter(Qt.Vertical)
+        tool = QHBoxLayout()
+        self.btn_pause = QPushButton("暂停曲线")
+        self.btn_pause.clicked.connect(self.toggle_plot_pause)
+        btn_export = QPushButton("导出曲线 PNG")
+        btn_export.clicked.connect(self.export_plots)
+        btn_reset_stats = QPushButton("重置统计")
+        btn_reset_stats.clicked.connect(self.reset_stats)
+        self.lbl_pause = QLabel("曲线：运行中")
+        tool.addWidget(self.btn_pause)
+        tool.addWidget(btn_export)
+        tool.addWidget(btn_reset_stats)
+        tool.addWidget(self.lbl_pause)
+        tool.addStretch(1)
+        v.addLayout(tool)
+
+        self.plots = QSplitter(Qt.Vertical)
+        plots = self.plots
         self.plot_v = pg.PlotWidget(title="电压 (mV)")
         self.plot_v.addLegend()
         self.plot_v.showGrid(x=True, y=True, alpha=0.3)
@@ -265,6 +296,52 @@ class MainWindow(QMainWindow):
         lv.addWidget(self.btn_csv)
         lv.addWidget(self.lbl_csv, 1)
         v.addWidget(log)
+
+        stats = QGroupBox("窗口统计（当前 / 最小 / 最大 / 平均）")
+        sg = QGridLayout(stats)
+        self.lbl_stat_v37 = QLabel("--")
+        self.lbl_stat_v38 = QLabel("--")
+        self.lbl_stat_f39 = QLabel("--")
+        self.lbl_stat_f40 = QLabel("--")
+        for i, (name, lab) in enumerate(
+            (("R37 mV", self.lbl_stat_v37), ("R38 mV", self.lbl_stat_v38),
+             ("R39 Hz", self.lbl_stat_f39), ("R40 Hz", self.lbl_stat_f40))
+        ):
+            sg.addWidget(QLabel(name), i, 0)
+            sg.addWidget(lab, i, 1)
+        v.addWidget(stats)
+
+        alarm_box = QGroupBox("报警事件")
+        av = QVBoxLayout(alarm_box)
+        self.alarm_view = QTextEdit()
+        self.alarm_view.setReadOnly(True)
+        self.alarm_view.setMinimumHeight(90)
+        self.alarm_view.setMaximumHeight(140)
+        btn_save_alarm = QPushButton("保存报警日志")
+        btn_save_alarm.clicked.connect(self.save_alarm_log)
+        av.addWidget(self.alarm_view)
+        av.addWidget(btn_save_alarm)
+        v.addWidget(alarm_box)
+
+        replay = QGroupBox("CSV 回放（无需开发板）")
+        rv = QVBoxLayout(replay)
+        row1 = QHBoxLayout()
+        btn_open = QPushButton("打开 CSV")
+        btn_open.clicked.connect(self.open_replay_csv)
+        self.btn_replay = QPushButton("播放")
+        self.btn_replay.clicked.connect(self.toggle_replay)
+        self.speed_combo = QComboBox()
+        for text, speed in (("0.5x", 0.5), ("1x", 1.0), ("2x", 2.0), ("4x", 4.0)):
+            self.speed_combo.addItem(text, speed)
+        self.speed_combo.setCurrentIndex(1)
+        row1.addWidget(btn_open)
+        row1.addWidget(self.btn_replay)
+        row1.addWidget(QLabel("速度"))
+        row1.addWidget(self.speed_combo)
+        self.lbl_replay = QLabel("未加载 CSV")
+        rv.addLayout(row1)
+        rv.addWidget(self.lbl_replay)
+        v.addWidget(replay)
         v.addStretch(1)
         return w
 
@@ -410,7 +487,11 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getSaveFileName(self, "保存 CSV", "daq_log.csv", "CSV (*.csv)")
         if not path:
             return
-        self.csv_file = open(path, "w", newline="", encoding="utf-8")
+        try:
+            self.csv_file = open(path, "w", newline="", encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, "无法记录", str(exc))
+            return
         self.csv_writer = csv.writer(self.csv_file)
         self.csv_writer.writerow(
             ["time", "tick_ms", "mv_r37", "mv_r38", "freq_r39", "freq_r40", "keys", "leds", "alarm", "period_ms"]
@@ -446,7 +527,11 @@ class MainWindow(QMainWindow):
                 sample = Sample.from_payload(payload)
             except ValueError:
                 return
-            self._show_sample(sample)
+            # 回放时曲线跟 CSV 走，实时采样仍更新右侧当前值以外的接收显示。
+            if self._replaying:
+                self._update_live_labels(sample, replay=False)
+            else:
+                self._show_sample(sample)
         elif typ == TYPE_ACK and len(payload) >= 2:
             self.statusBar().showMessage(f"ACK cmd=0x{payload[0]:02X} status={payload[1]}")
         elif typ == TYPE_PONG and len(payload) >= 6:
@@ -454,10 +539,12 @@ class MainWindow(QMainWindow):
             ver = int.from_bytes(payload[4:6], "little")
             self.statusBar().showMessage(f"PONG tick={tick} fw=0x{ver:04X}")
 
-    def _show_sample(self, s: Sample) -> None:
+    def _update_live_labels(self, s: Sample, replay: bool = False) -> None:
         self.last_sample = s
-        self.lbl_v37.setText(f"{s.mv_r37} mV   (raw {s.raw_r37})")
-        self.lbl_v38.setText(f"{s.mv_r38} mV   (raw {s.raw_r38})")
+        raw37 = "回放" if replay else f"raw {s.raw_r37}"
+        raw38 = "回放" if replay else f"raw {s.raw_r38}"
+        self.lbl_v37.setText(f"{s.mv_r37} mV   ({raw37})")
+        self.lbl_v38.setText(f"{s.mv_r38} mV   ({raw38})")
         self.lbl_f39.setText(f"{s.freq_r39} Hz")
         self.lbl_f40.setText(f"{s.freq_r40} Hz")
         keys = "".join("1" if s.keys & (1 << i) else "0" for i in range(4))
@@ -475,6 +562,14 @@ class MainWindow(QMainWindow):
         else:
             self.lbl_alarm.setText("正常")
             self.lbl_alarm.setStyleSheet("color:green; font-weight:bold;")
+        for line in self.alarm_log.update(s.alarm):
+            self.alarm_view.append(line)
+
+    def _show_sample(self, s: Sample, replay: bool = False) -> None:
+        self._update_live_labels(s, replay=replay)
+        # 暂停时仍接收数据，但曲线和窗口统计停在当前画面，方便看某一时刻。
+        if self._plots_paused and not replay:
+            return
 
         t = time.monotonic() - self.t0
         self.t_hist.append(t)
@@ -487,13 +582,132 @@ class MainWindow(QMainWindow):
         self.curve_v38.setData(xs, list(self.v38_hist))
         self.curve_f39.setData(xs, list(self.f39_hist))
         self.curve_f40.setData(xs, list(self.f40_hist))
+        self._refresh_stats()
 
-        if self.csv_writer:
+        if self.csv_writer and not replay:
             self.csv_writer.writerow(
                 [datetime.now().isoformat(timespec="milliseconds"), s.tick_ms, s.mv_r37, s.mv_r38,
                  s.freq_r39, s.freq_r40, s.keys, s.leds, s.alarm, s.period_ms]
             )
             self.csv_file.flush()
+
+    def _refresh_stats(self) -> None:
+        def fmt(values, unit: str) -> str:
+            st = window_stats(list(values))
+            if st["current"] is None:
+                return "--"
+            return (
+                f"{st['current']:.0f} / {st['min']:.0f} / {st['max']:.0f} / {st['avg']:.1f} {unit}"
+            )
+
+        self.lbl_stat_v37.setText(fmt(self.v37_hist, "mV"))
+        self.lbl_stat_v38.setText(fmt(self.v38_hist, "mV"))
+        self.lbl_stat_f39.setText(fmt(self.f39_hist, "Hz"))
+        self.lbl_stat_f40.setText(fmt(self.f40_hist, "Hz"))
+
+    def toggle_plot_pause(self) -> None:
+        self._plots_paused = not self._plots_paused
+        if self._plots_paused:
+            self.btn_pause.setText("继续曲线")
+            self.lbl_pause.setText("曲线：已暂停")
+        else:
+            self.btn_pause.setText("暂停曲线")
+            self.lbl_pause.setText("曲线：运行中")
+
+    def reset_stats(self) -> None:
+        self.t_hist.clear()
+        self.v37_hist.clear()
+        self.v38_hist.clear()
+        self.f39_hist.clear()
+        self.f40_hist.clear()
+        self.t0 = time.monotonic()
+        self.curve_v37.setData([], [])
+        self.curve_v38.setData([], [])
+        self.curve_f39.setData([], [])
+        self.curve_f40.setData([], [])
+        self._refresh_stats()
+
+    def export_plots(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "导出曲线", "plots.png", "PNG (*.png)")
+        if not path:
+            return
+        self.plots.grab().save(path)
+        self.statusBar().showMessage(f"已导出曲线：{path}")
+
+    def save_alarm_log(self) -> None:
+        if not self.alarm_log.lines:
+            QMessageBox.information(self, "报警日志", "还没有报警开始或解除记录。")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "保存报警日志", "alarm_log.txt", "文本 (*.txt)")
+        if not path:
+            return
+        Path(path).write_text("\n".join(self.alarm_log.lines) + "\n", encoding="utf-8")
+        self.statusBar().showMessage(f"已保存报警日志：{path}")
+
+    def open_replay_csv(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "打开回放 CSV", "", "CSV (*.csv)")
+        if not path:
+            return
+        self.load_replay_file(path)
+
+    def load_replay_file(self, path: str) -> None:
+        try:
+            rows = load_csv_rows(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "无法回放", str(exc))
+            return
+        self.replay_timer.stop()
+        self._replay_rows = rows
+        self._replay_index = 0
+        self._replaying = False
+        self.btn_replay.setText("播放")
+        self.lbl_replay.setText(f"已加载 {len(rows)} 行：{path}")
+
+    def toggle_replay(self) -> None:
+        if not self._replay_rows:
+            QMessageBox.information(self, "CSV 回放", "请先打开一份本软件记录的 CSV。")
+            return
+        if self.replay_timer.isActive():
+            self.replay_timer.stop()
+            self.btn_replay.setText("播放")
+            self.lbl_replay.setText(f"已暂停，下一行 {self._replay_index + 1}/{len(self._replay_rows)}")
+            return
+        if self._replay_index >= len(self._replay_rows) or self._replay_index == 0:
+            self._replay_index = 0
+            self.reset_stats()
+            self.alarm_log.reset()
+            self.alarm_view.clear()
+        self._replaying = True
+        self.btn_replay.setText("暂停回放")
+        self._replay_step()
+
+    def _replay_step(self) -> None:
+        if self._replay_index >= len(self._replay_rows):
+            self.replay_timer.stop()
+            self._replaying = False
+            self.btn_replay.setText("播放")
+            self.lbl_replay.setText("回放结束")
+            return
+        row = self._replay_rows[self._replay_index]
+        sample = Sample(
+            tick_ms=row.tick_ms,
+            raw_r37=0,
+            raw_r38=0,
+            mv_r37=row.mv_r37,
+            mv_r38=row.mv_r38,
+            freq_r39=row.freq_r39,
+            freq_r40=row.freq_r40,
+            keys=row.keys,
+            leds=row.leds,
+            alarm=row.alarm,
+            stream_on=1,
+            period_ms=row.period_ms,
+        )
+        self._show_sample(sample, replay=True)
+        self._replay_index += 1
+        self.lbl_replay.setText(f"回放 {self._replay_index}/{len(self._replay_rows)}")
+        speed = float(self.speed_combo.currentData())
+        self.replay_timer.start(replay_interval_ms(row.period_ms, speed))
 
     def _append_raw(self, direction: str, data: bytes, note: str = "") -> None:
         text = "".join(chr(b) if 32 <= b < 127 else "." for b in data)
@@ -509,6 +723,7 @@ class MainWindow(QMainWindow):
             cursor.deleteChar()
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self.replay_timer.stop()
         if self.csv_file:
             self.csv_file.close()
         self.disconnect_device()

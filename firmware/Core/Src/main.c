@@ -68,6 +68,7 @@ int main(void)
 
     while (1) {
         uint8_t byte;
+        /* 中断只负责把字节放进缓冲区，这里再逐字节拆帧。 */
         while (UART_ReadByte(&byte)) {
             if (ProtoParser_Feed(&g_parser, byte)) {
                 App_HandleCommand(g_parser.type, g_parser.payload, g_parser.len);
