@@ -124,6 +124,61 @@ def load_csv_rows(path: str | Path) -> list[ReplayRow]:
     return rows
 
 
+def _parse_time_column(text: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _tick_axis_ok(rows: list[ReplayRow]) -> bool:
+    if len(rows) < 2:
+        return True
+    ticks = [row.tick_ms for row in rows]
+    if any(tick < 0 for tick in ticks):
+        return False
+    # 全部相同，或中间出现回退，都不能当时间轴。
+    if len(set(ticks)) == 1:
+        return False
+    return all(ticks[i] >= ticks[i - 1] for i in range(1, len(ticks)))
+
+
+def _time_axis_ok(rows: list[ReplayRow]) -> bool:
+    parsed = [_parse_time_column(row.time_text) for row in rows]
+    if any(item is None for item in parsed):
+        return False
+    stamps = [item for item in parsed if item is not None]
+    if len(stamps) >= 2 and len(set(stamps)) == 1:
+        return False
+    return all(stamps[i] >= stamps[i - 1] for i in range(1, len(stamps)))
+
+
+def replay_time_axis(rows: list[ReplayRow]) -> list[float]:
+    """回放曲线的横轴，单位秒，从第一行记为 0。
+
+    优先用 tick_ms 相对第一行的差值。tick 不可用或回退时，改用 CSV 的 time 列。
+    再不行就按行号乘以该行之前的 period_ms 累加。播放速度只影响出点快慢，不改变这条时间轴。
+    """
+    if not rows:
+        return []
+    if _tick_axis_ok(rows):
+        base = rows[0].tick_ms
+        return [(row.tick_ms - base) / 1000.0 for row in rows]
+    if _time_axis_ok(rows):
+        parsed = [_parse_time_column(row.time_text) for row in rows]
+        base = parsed[0]
+        assert base is not None
+        return [((item - base).total_seconds() if item is not None else 0.0) for item in parsed]
+
+    axis = [0.0]
+    elapsed = 0.0
+    for row in rows[:-1]:
+        period = row.period_ms if row.period_ms > 0 else 200
+        elapsed += period / 1000.0
+        axis.append(elapsed)
+    return axis
+
+
 def replay_interval_ms(period_ms: int, speed: float) -> int:
     """按记录时的采样周期和回放倍速，计算下一行的等待时间。"""
     if speed <= 0:

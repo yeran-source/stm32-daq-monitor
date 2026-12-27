@@ -68,7 +68,6 @@ def capture_screenshots(out_dir: Path, simulator: bool, delay_ms: int) -> None:
 
     def step2() -> None:
         shot("host_simulator_alarm_commands.png")
-        shot("host_simulator_alarm_log.png")
         win.inject_bad()
         QTimer.singleShot(800, step3)
 
@@ -80,13 +79,24 @@ def capture_screenshots(out_dir: Path, simulator: bool, delay_ms: int) -> None:
     def step4() -> None:
         shot("host_simulator_pause_stats.png")
         win.toggle_plot_pause()
+        # 把阈值调高，让报警解除也写进日志，再单独截一张报警记录。
+        win.spin_v37.setValue(3300)
+        win.spin_v38.setValue(3300)
+        win.spin_f39.setValue(20000)
+        win.spin_f40.setValue(20000)
+        win.cmd_set_alarm()
+        QTimer.singleShot(600, step4b)
+
+    def step4b() -> None:
+        win.alarm_view.setFocus()
+        shot("host_simulator_alarm_log.png")
         # 用当前窗口数据写一份 CSV，再回放，证明回放不依赖开发板。
         _write_demo_csv(csv_path, win)
         win.disconnect_device()
         win.load_replay_file(str(csv_path))
-        win.speed_combo.setCurrentIndex(3)  # 4x，截图时能看到回放进度
+        win.speed_combo.setCurrentIndex(3)  # 4x 只加快出点，横轴仍用记录时间
         win.toggle_replay()
-        QTimer.singleShot(1200, step5)
+        QTimer.singleShot(2200, step5)
 
     def step5() -> None:
         shot("host_simulator_csv_replay.png")
@@ -107,8 +117,11 @@ def _write_demo_csv(path: Path, win) -> None:
         writer.writerow(
             ["time", "tick_ms", "mv_r37", "mv_r38", "freq_r39", "freq_r40", "keys", "leds", "alarm", "period_ms"]
         )
+        ticks = list(win.t_hist)
+        base = ticks[0] if ticks else 0.0
         for i, (v37, v38, f39, f40) in enumerate(rows):
-            writer.writerow(["demo", i * 100, int(v37), int(v38), int(f39), int(f40), 0, 0, 0, 100])
+            tick_ms = int(round((ticks[i] - base) * 1000.0)) if i < len(ticks) else i * 100
+            writer.writerow(["demo", tick_ms, int(v37), int(v38), int(f39), int(f40), 0, 0, 0, 100])
 
 
 if __name__ == "__main__":

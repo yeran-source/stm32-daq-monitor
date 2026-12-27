@@ -37,6 +37,7 @@ from .analysis import (
     ReplayRow,
     load_csv_rows,
     replay_interval_ms,
+    replay_time_axis,
     window_stats,
 )
 from .protocol import (
@@ -83,6 +84,7 @@ class MainWindow(QMainWindow):
         self._plots_paused = False
         self._replaying = False
         self._replay_rows: list[ReplayRow] = []
+        self._replay_times: list[float] = []
         self._replay_index = 0
         self.alarm_log = AlarmEventLog()
 
@@ -527,10 +529,8 @@ class MainWindow(QMainWindow):
                 sample = Sample.from_payload(payload)
             except ValueError:
                 return
-            # 回放时曲线跟 CSV 走，实时采样仍更新右侧当前值以外的接收显示。
-            if self._replaying:
-                self._update_live_labels(sample, replay=False)
-            else:
+            # 回放期间右侧数值、曲线和报警日志都跟 CSV，避免实时采样把回放值盖掉。
+            if not self._replaying:
                 self._show_sample(sample)
         elif typ == TYPE_ACK and len(payload) >= 2:
             self.statusBar().showMessage(f"ACK cmd=0x{payload[0]:02X} status={payload[1]}")
@@ -563,6 +563,9 @@ class MainWindow(QMainWindow):
             self.lbl_alarm.setText("正常")
             self.lbl_alarm.setStyleSheet("color:green; font-weight:bold;")
         for line in self.alarm_log.update(s.alarm):
+            if replay:
+                line = "回放 " + line
+                self.alarm_log.lines[-1] = line
             self.alarm_view.append(line)
 
     def _show_sample(self, s: Sample, replay: bool = False) -> None:
@@ -571,7 +574,10 @@ class MainWindow(QMainWindow):
         if self._plots_paused and not replay:
             return
 
-        t = time.monotonic() - self.t0
+        if replay:
+            t = self._replay_times[self._replay_index]
+        else:
+            t = time.monotonic() - self.t0
         self.t_hist.append(t)
         self.v37_hist.append(s.mv_r37)
         self.v38_hist.append(s.mv_r38)
@@ -658,6 +664,7 @@ class MainWindow(QMainWindow):
             return
         self.replay_timer.stop()
         self._replay_rows = rows
+        self._replay_times = replay_time_axis(rows)
         self._replay_index = 0
         self._replaying = False
         self.btn_replay.setText("播放")

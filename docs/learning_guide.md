@@ -156,7 +156,7 @@ CSV 记录发生在 `_show_sample()`：每收到一帧有效采样，就写一�
 - **暂停曲线**：`toggle_plot_pause()`。连接不断开，只是暂时不往曲线里追加新点。
 - **窗口统计**：`host/daq_monitor/analysis.py` 的 `window_stats()`，对当前曲线窗口计算当前值、最小、最大、平均。
 - **报警事件**：`AlarmEventLog.update()` 只在报警开始或解除时记一行。
-- **CSV 回放**：`load_csv_rows()` 读入本软件保存的 CSV，再按采样周期重新画曲线。回放不需要开发板。
+- **CSV 回放**：`load_csv_rows()` 读入本软件保存的 CSV，`replay_time_axis()` 用记录时的 `tick_ms` 做横轴。播放速度只改变出点快慢，不压缩时间轴。回放期间右侧数值跟 CSV，不跟实时采样。回放不需要开发板。
 - **导出 PNG**：把当前两张曲线图保存成图片。
 
 **自测**

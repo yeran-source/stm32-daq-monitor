@@ -7,8 +7,10 @@ import pytest
 
 from daq_monitor.analysis import (
     AlarmEventLog,
+    ReplayRow,
     load_csv_rows,
     replay_interval_ms,
+    replay_time_axis,
     window_stats,
 )
 
@@ -71,6 +73,29 @@ def test_load_csv_rejects_missing_column(tmp_path: Path):
     path.write_text("time,mv_r37\nnow,1\n", encoding="utf-8")
     with pytest.raises(ValueError, match="缺少列"):
         load_csv_rows(path)
+
+
+def _row(tick_ms: int, time_text: str = "demo", period_ms: int = 200) -> ReplayRow:
+    return ReplayRow(time_text, tick_ms, 1000, 1000, 1000, 1000, 0, 0, 0, period_ms)
+
+
+def test_replay_time_axis_uses_tick_relative_to_first_row():
+    rows = [_row(1000), _row(1200), _row(1500)]
+    assert replay_time_axis(rows) == [0.0, 0.2, 0.5]
+
+
+def test_replay_time_axis_falls_back_when_tick_goes_backwards():
+    rows = [
+        _row(5000, "2026-12-27T13:00:00.000"),
+        _row(100, "2026-12-27T13:00:00.200"),
+        _row(200, "2026-12-27T13:00:00.500"),
+    ]
+    assert replay_time_axis(rows) == [0.0, 0.2, 0.5]
+
+
+def test_replay_time_axis_falls_back_to_period_when_time_unusable():
+    rows = [_row(7, "demo", 100), _row(7, "demo", 100), _row(3, "demo", 250)]
+    assert replay_time_axis(rows) == [0.0, 0.1, 0.2]
 
 
 def test_replay_interval_scales_with_speed():
