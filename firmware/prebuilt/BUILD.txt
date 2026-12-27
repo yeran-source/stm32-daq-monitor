@@ -1,0 +1,22 @@
+预编译固件说明
+
+这些文件由 arm-none-eabi-gcc 从本仓库固件源码编译得到，不是在开发板上实测出来的。
+
+- 源码基准：main 提交 ac8d530（合并 PR #2 之后）。本目录加入时没有改动 firmware/ 下的源码、Makefile 和链接脚本。
+- 编译命令：在 firmware/ 目录执行 make
+- 编译器：arm-none-eabi-gcc 13.2.1
+- 产物：
+  - stm32_daq.hex
+  - stm32_daq.bin
+  - stm32_daq.elf（便于以后用调试器查看符号，下载板子用 hex 或 bin 即可）
+- 体积（arm-none-eabi-size）：
+  - text 26596
+  - data 124
+  - bss 2812
+  - 合计 29532 字节（0x735c）
+- 文件大小：
+  - stm32_daq.bin  26728 字节
+  - stm32_daq.hex  75253 字节
+  - stm32_daq.elf  434704 字节
+
+尚未在 CT117E-M4 实物上验证下载和运行。

@@ -98,6 +98,20 @@ def test_replay_time_axis_falls_back_to_period_when_time_unusable():
     assert replay_time_axis(rows) == [0.0, 0.1, 0.2]
 
 
+def test_bundled_sample_csv_loads_and_has_alarm_cycle():
+    path = Path(__file__).resolve().parents[1] / "samples" / "replay_demo.csv"
+    rows = load_csv_rows(path)
+    assert len(rows) >= 20
+    axis = replay_time_axis(rows)
+    assert axis[0] == 0.0
+    assert axis[-1] > axis[0]
+    assert all(axis[i] >= axis[i - 1] for i in range(1, len(axis)))
+    flags = [row.alarm for row in rows]
+    assert any(flag != 0 for flag in flags)
+    assert flags[-1] == 0
+    assert any(prev != 0 and cur == 0 for prev, cur in zip(flags, flags[1:]))
+
+
 def test_replay_interval_scales_with_speed():
     assert replay_interval_ms(200, 1.0) == 200
     assert replay_interval_ms(200, 2.0) == 100

@@ -94,6 +94,31 @@
 
 ## 3. 编译并下载固件
 
+### 3.0 直接下载预编译固件（不用先装编译器）
+
+仓库里已经放好编译结果，方便以后在板子上试用：
+
+- `firmware/prebuilt/stm32_daq.hex`
+- `firmware/prebuilt/stm32_daq.bin`
+- `firmware/prebuilt/stm32_daq.elf`
+- 编译来源和体积见 `firmware/prebuilt/BUILD.txt`
+
+这些文件**还没有在 CT117E-M4 实物上验证**。
+
+用 Keil 下载 hex：
+
+1. USB 线接开发板 **CN2**。
+2. 打开 Keil，菜单 **Flash → Download** 之前，先进入 Options → Utilities，调试器选 **CMSIS-DAP**。
+3. 若只想下载现成 hex、不重新编译：可用 STM32CubeProgrammer 打开 `firmware/prebuilt/stm32_daq.hex`，接口选 SWD，然后 Download。
+4. Keil 工程本身默认下载的是它自己编译出的程序。要用预编译 hex，优先用 STM32CubeProgrammer；或者先按 3.2 节用 Keil 重新编译再下载。
+
+用 STM32CubeProgrammer 下载：
+
+1. 安装 STM32CubeProgrammer。
+2. 连接方式选 **SWD**，端口选板载调试器。
+3. 打开 `firmware/prebuilt/stm32_daq.hex` 或 `stm32_daq.bin`。如果用 bin，起始地址填 `0x08000000`。
+4. 点击 Download。
+
 ### 3.1 Makefile（GCC）
 
 安装 [Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads) 后：
@@ -163,6 +188,12 @@ python run.py --simulator
 CSV 记录：点“开始记录”，选保存路径。
 
 曲线上方可以暂停/继续曲线、导出 PNG、重置统计。暂停时串口不断开，当前值仍会更新。右侧可以看当前窗口的最小/最大/平均，报警开始或解除时会留下带时间的记录。没有开发板时，也可以打开以前保存的 CSV 回放。
+
+仓库自带一份示例：`host/samples/replay_demo.csv`。它由模拟器按上位机相同的列生成，中间有一段报警开始、随后解除。用法：
+
+1. 启动上位机，不必连接开发板。
+2. 在右侧“CSV 回放”里点 **打开 CSV**，选择 `host/samples/replay_demo.csv`。
+3. 点 **播放**。需要的话可改速度。曲线横轴使用记录时间，速度只影响播放快慢。
 
 ---
 
@@ -261,7 +292,9 @@ pytest
 
 ```
 firmware/          STM32 HAL 固件、Makefile、Keil 工程
+firmware/prebuilt/ 预编译 hex/bin/elf，尚未真机验证
 host/              Python 上位机与 pytest
+host/samples/      可供回放的示例 CSV
 docs/protocol.md        串口协议
 docs/learning_guide.md  初学者学习指南（含自测题）
 docs/board_checklist.md 真机测试清单
