@@ -77,6 +77,26 @@ def test_bad_checksum_counted():
     assert parser.frames_ok == 0
 
 
+def test_parser_recovers_after_bad_frame():
+    bad = bytearray(pack_set_led(0x01))
+    bad[-1] ^= 0xFF
+    good = pack_set_period(250)
+    parser = FrameParser()
+    frames = parser.feed(bytes(bad) + good)
+    assert parser.checksum_errors == 1
+    assert len(frames) == 1
+    assert frames[0].payload == (250).to_bytes(2, "little")
+
+
+def test_bad_checksum_byte_can_be_next_sof():
+    bad = bytearray(pack_set_led(0x02))
+    bad[-1] = 0xAA  # 故意让错误校验字节等于下一帧帧头
+    good = pack_set_led(0x03)
+    parser = FrameParser()
+    frames = parser.feed(bytes(bad) + good[1:])  # good 自己的 AA 被 bad 的末字节顶替
+    assert any(f.payload == bytes([0x03]) for f in frames)
+
+
 def test_alarm_pack():
     cfg = AlarmConfig(1, 3000, 2800, 9000, 11000)
     raw = pack_set_alarm(cfg)
@@ -99,4 +119,10 @@ def test_simulator_responds_to_ping_and_period():
     frames = parser.feed(dev.read())
     acks = [f for f in frames if f.typ == TYPE_ACK]
     assert acks and acks[0].payload[1] == 0
+    assert dev.period_ms == 100
+
+    dev.write(pack_set_period(10))
+    frames = parser.feed(dev.read())
+    acks = [f for f in frames if f.typ == TYPE_ACK]
+    assert acks and acks[-1].payload[1] == 2
     assert dev.period_ms == 100

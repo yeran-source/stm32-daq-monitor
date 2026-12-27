@@ -64,6 +64,14 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
     HAL_UART_Receive_IT(&huart1, &s_rx_byte, 1);
 }
 
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    /* 溢出/帧错误后 HAL 会停掉接收，必须重新挂上，否则上位机命令再也进不来。 */
+    if (huart->Instance == USART1) {
+        HAL_UART_Receive_IT(&huart1, &s_rx_byte, 1);
+    }
+}
+
 void UART_Write(const uint8_t *data, uint16_t len)
 {
     HAL_UART_Transmit(&huart1, (uint8_t *)data, len, 50);

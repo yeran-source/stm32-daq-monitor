@@ -252,13 +252,14 @@ static void LCD_DrawChar(uint16_t x, uint16_t y, char c)
         c = '?';
     }
     glyph = Font8x16[c - 32];
+    /* 扫描方向与官方驱动一致：0x1018，GRAM 沿垂直方向自动加一。
+     * 每个字形行只设一次光标，再连续写 8 个像素，避免逐点设坐标。 */
     for (row = 0; row < 16; row++) {
         uint8_t bits = glyph[row];
+        LCD_SetCursor((uint16_t)(x + row), (uint16_t)(319u - y));
+        LCD_WriteRAM_Prepare();
         for (col = 0; col < 8; col++) {
             uint16_t color = (bits & (0x80u >> col)) ? s_text : s_back;
-            /* 官方坐标系：x 为短边方向 0..239，y 为长边 0..319 */
-            LCD_SetCursor(x + row, 319u - (y + col));
-            LCD_WriteRAM_Prepare();
             LCD_WriteData(color);
         }
     }

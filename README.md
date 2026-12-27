@@ -7,7 +7,7 @@
 - **下位机** `firmware/`：在国信长天 CT117E-M4（STM32G431RBT6）上周期采集两路电位器电压、两路 555 频率，读取按键，驱动 LED 和 LCD，并通过串口把数据发给电脑。
 - **上位机** `host/`：用 Python 显示实时曲线、下发命令、记录 CSV。没有开发板时可以打开**模拟器模式**演示。
 
-建议先看第 8 节“代码怎么读”，再动手编译。协议细节见 [docs/protocol.md](docs/protocol.md)。
+建议先看第 8 节“代码怎么读”，再按 [docs/learning_guide.md](docs/learning_guide.md) 逐模块学习。协议细节见 [docs/protocol.md](docs/protocol.md)。简历写法见 [docs/resume.md](docs/resume.md)。
 
 ---
 
@@ -124,7 +124,18 @@ make flash
 
 ## 4. 运行上位机
 
-需要 Python 3.10+。Windows 示例：
+需要 Python 3.10+。Windows 上如果还没装 Python，先到 [python.org](https://www.python.org/downloads/) 安装，并勾选 **Add python.exe to PATH**。
+
+**最省事的办法：双击脚本。**
+
+| 脚本 | 作用 |
+| --- | --- |
+| `host/run_simulator.bat` | 自动创建虚拟环境、安装依赖，并直接进入模拟器模式 |
+| `host/run_host.bat` | 同样自动准备环境，但启动后需要自己选 COM 口连接开发板 |
+
+第一次运行会下载 PySide6 等依赖，需要能访问网络，可能要等一两分钟。窗口如果一闪而过，看脚本最后有没有报错；脚本在失败时会 `pause` 停住。
+
+也可以手动运行：
 
 ```bat
 cd host
@@ -239,9 +250,13 @@ pytest
 ```
 firmware/          STM32 HAL 固件、Makefile、Keil 工程
 host/              Python 上位机与 pytest
-docs/protocol.md   串口协议
-docs/screenshots/  上位机模拟器截图
-README.md          本说明
+docs/protocol.md        串口协议
+docs/learning_guide.md  初学者学习指南（含自测题）
+docs/resume.md          简历项目描述
+docs/screenshots/       上位机模拟器截图
+host/run_simulator.bat  Windows 下双击启动模拟器
+host/run_host.bat       Windows 下双击启动上位机
+README.md               本说明
 ```
 
 ---
@@ -259,6 +274,9 @@ README.md          本说明
 
 **LCD 花屏或全白**  
 先看供电和屏幕是否插紧。若 ID 读数异常，把赛点包官方 `lcd.c/.h` 替换进来，引脚定义相同。
+
+**频率突然变成一个很大的假值，或长时间停在旧值**  
+先确认 J9/J10 已短接。固件在 200 ms 内收不到新边沿时会把频率清零；TIM3 若发生计数溢出，会丢弃那一次测量。这两处逻辑在 `firmware/BSP/board_freq.c`。
 
 **LED 乱闪**  
 更新 LED 时必须拉 PD2 锁存，并且不要在 LCD 写总线的中途改灯。本固件的 `LED_Write()` 已经按这个顺序写。

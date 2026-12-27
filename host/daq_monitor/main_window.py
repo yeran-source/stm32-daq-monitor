@@ -71,6 +71,7 @@ class MainWindow(QMainWindow):
         self.f40_hist: deque[float] = deque(maxlen=HISTORY)
         self.t0 = time.monotonic()
         self.last_sample: Sample | None = None
+        self._led_edit_hold = False
 
         self._build_ui()
         self.poll = QTimer(self)
@@ -209,6 +210,7 @@ class MainWindow(QMainWindow):
         self.led_checks = []
         for i in range(8):
             cb = QCheckBox(f"LD{i+1}")
+            cb.clicked.connect(self._mark_led_edit)
             self.led_checks.append(cb)
             led_row.addWidget(cb)
         btn_led = QPushButton("设置 LED")
@@ -305,6 +307,7 @@ class MainWindow(QMainWindow):
                     parity=serial.PARITY_NONE,
                     stopbits=serial.STOPBITS_ONE,
                     timeout=0,
+                    write_timeout=1,
                 )
                 self._set_connected(True, port)
         except Exception as exc:
@@ -338,11 +341,16 @@ class MainWindow(QMainWindow):
         if not (self.ser or self.fake):
             QMessageBox.information(self, "未连接", "请先连接开发板或打开模拟器。")
             return
-        if self.fake:
-            self.fake.write(data)
-        else:
-            assert self.ser is not None
-            self.ser.write(data)
+        try:
+            if self.fake:
+                self.fake.write(data)
+            else:
+                assert self.ser is not None
+                self.ser.write(data)
+        except Exception as exc:
+            self.statusBar().showMessage(f"串口发送失败: {exc}")
+            self.disconnect_device()
+            return
         self._append_raw("TX", data, note)
 
     def send_raw(self) -> None:
@@ -359,11 +367,16 @@ class MainWindow(QMainWindow):
             return
         self._write(data, "RAW")
 
+    def _mark_led_edit(self) -> None:
+        # 用户正在改勾选时，不要被周期上报立刻改回去。
+        self._led_edit_hold = True
+
     def cmd_set_led(self) -> None:
         mask = 0
         for i, cb in enumerate(self.led_checks):
             if cb.isChecked():
                 mask |= 1 << i
+        self._led_edit_hold = False
         self._write(pack_set_led(mask), "SET_LED")
 
     def cmd_set_period(self) -> None:
@@ -450,10 +463,11 @@ class MainWindow(QMainWindow):
         keys = "".join("1" if s.keys & (1 << i) else "0" for i in range(4))
         self.lbl_keys.setText(f"B1-B4 = {keys}")
         self.lbl_leds.setText(f"0x{s.leds:02X}")
-        for i, cb in enumerate(self.led_checks):
-            cb.blockSignals(True)
-            cb.setChecked(bool(s.leds & (1 << i)))
-            cb.blockSignals(False)
+        if not self._led_edit_hold:
+            for i, cb in enumerate(self.led_checks):
+                cb.blockSignals(True)
+                cb.setChecked(bool(s.leds & (1 << i)))
+                cb.blockSignals(False)
         self.lbl_period.setText(f"{s.period_ms} ms   流发送={'开' if s.stream_on else '关'}")
         if s.alarm:
             self.lbl_alarm.setText(f"报警  flags=0x{s.alarm:02X}")

@@ -17,6 +17,8 @@ static volatile uint32_t s_freq_r40 = 0; /* TIM2 / PA15 */
 static volatile uint32_t s_freq_r39 = 0; /* TIM3 / PB4 */
 static volatile uint32_t s_last_r40 = 0;
 static volatile uint32_t s_last_r39 = 0;
+static volatile uint8_t s_seen_r40 = 0;
+static volatile uint8_t s_seen_r39 = 0;
 
 static void TIM_IC_Common(TIM_HandleTypeDef *htim, TIM_TypeDef *inst, uint32_t period)
 {
@@ -82,12 +84,37 @@ void FREQ_OnCapture(TIM_HandleTypeDef *htim)
 {
     uint32_t cap;
     uint32_t freq;
+    uint8_t overflowed = 0;
+
+    /* TIM3 是 16 位：1 MHz 计数约 65.5 ms 就会溢出。
+     * 溢出后 CCR 不再代表完整周期，必须丢弃这一次测量。 */
+    if (__HAL_TIM_GET_FLAG(htim, TIM_FLAG_UPDATE)) {
+        overflowed = 1;
+        __HAL_TIM_CLEAR_FLAG(htim, TIM_FLAG_UPDATE);
+    }
 
     cap = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1);
     __HAL_TIM_SET_COUNTER(htim, 0);
 
+    if (overflowed) {
+        return;
+    }
+
+    /* 第一次捕获只用来对齐边沿，此时计数器还没被清过，不能当周期。 */
+    if (htim->Instance == TIM2) {
+        if (!s_seen_r40) {
+            s_seen_r40 = 1;
+            return;
+        }
+    } else if (htim->Instance == TIM3) {
+        if (!s_seen_r39) {
+            s_seen_r39 = 1;
+            return;
+        }
+    }
+
     if (cap < 20u) {
-        return; /* 过窄脉冲当作干扰 */
+        return; /* 过窄脉冲当作干扰，约对应 50 kHz 以上 */
     }
     freq = 1000000u / cap;
 
@@ -103,12 +130,14 @@ void FREQ_OnCapture(TIM_HandleTypeDef *htim)
 void FREQ_PollTimeout(void)
 {
     uint32_t now = HAL_GetTick();
-    /* 超过 200 ms 没有新边沿，认为信号停止 */
+    /* 板上 555 大约 700 Hz 以上。超过 200 ms 没有新边沿，认为无信号或频率过低。 */
     if ((now - s_last_r40) > 200u) {
         s_freq_r40 = 0;
+        s_seen_r40 = 0;
     }
     if ((now - s_last_r39) > 200u) {
         s_freq_r39 = 0;
+        s_seen_r39 = 0;
     }
 }
 

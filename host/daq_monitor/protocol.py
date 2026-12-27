@@ -215,6 +215,9 @@ class FrameParser:
             del buf[:total]
             if chk != checksum(length, typ, payload):
                 self.checksum_errors += 1
+                # 错误校验字节可能正好是下一帧帧头 0xAA，放回去继续同步。
+                if chk == SOF0:
+                    buf.insert(0, SOF0)
                 continue
             self.frames_ok += 1
             return Frame(typ=typ, payload=payload)

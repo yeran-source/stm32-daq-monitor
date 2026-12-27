@@ -313,6 +313,8 @@ static void SystemClock_Config(void)
 void Error_Handler(void)
 {
     __disable_irq();
+    /* 时钟初始化失败时 GPIO 可能还没准备好，先打开端口再闪灯。 */
+    Board_GPIO_Init();
     while (1) {
         /* 出错时让 LD8 快闪，方便真机排查 */
         LED_Write(0x80);

@@ -159,12 +159,14 @@ int ProtoParser_Feed(ProtoParser *p, uint8_t byte)
         }
         break;
     case ST_CHK:
-        p->state = ST_SOF0;
         if (byte == Proto_Checksum(p->len, p->type, p->payload)) {
+            p->state = ST_SOF0;
             p->frames_ok++;
             return 1;
         }
         p->checksum_errors++;
+        /* 校验字节本身可能正好是下一帧的 0xAA，不能直接丢掉。 */
+        p->state = (byte == PROTO_SOF0) ? ST_SOF1 : ST_SOF0;
         break;
     default:
         p->state = ST_SOF0;
