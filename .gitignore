@@ -1,0 +1,20 @@
+# firmware
+firmware/build/
+*.o
+*.d
+*.elf
+*.hex
+*.bin
+*.map
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.csv
+docs/screenshots/_replay_demo.csv
+
+# editor
+.idea/
+.vscode/
